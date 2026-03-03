@@ -7,6 +7,7 @@ import Header from './Header';
 import AdminDashboard from './AdminDashboard';
 import RoomLobby from './RoomLobby';
 import Settings from './Settings';
+import SecurityAnalytics from './SecurityAnalytics';
 import './App.css';
 
 // Handles /join/:roomId links — saves pending room then routes appropriately
@@ -100,6 +101,10 @@ const App = () => {
             <Route
               path="/admin"
               element={token && isAdmin ? <AdminDashboard token={token} /> : <Navigate to="/" />}
+            />
+            <Route
+              path="/analytics"
+              element={token ? <SecurityAnalytics token={token} /> : <Navigate to="/" />}
             />
             <Route
               path="/join/:roomId"

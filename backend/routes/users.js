@@ -9,7 +9,17 @@ router.get('/search', async (req, res) => {
         const query = req.query.q;
         if (!query) return res.json([]);
         const users = await User.find({ username: { $regex: query, $options: 'i' } })
-            .select('username _id profilePic statusMessage');
+            .select('username _id profilePic statusMessage isOnline lastSeen');
+        res.json(users);
+    } catch (err) { res.status(500).json({ message: 'Server error' }); }
+});
+
+// ── GET /online — Get all online users ─────────────────────────────────────
+router.get('/online', auth, async (req, res) => {
+    try {
+        const onlineUsers = req.app.get('onlineUsers');
+        const users = await User.find({ username: { $in: Array.from(onlineUsers || []) } })
+            .select('username profilePic statusMessage isOnline lastSeen');
         res.json(users);
     } catch (err) { res.status(500).json({ message: 'Server error' }); }
 });
@@ -18,7 +28,7 @@ router.get('/search', async (req, res) => {
 router.get('/me', auth, async (req, res) => {
     try {
         const user = await User.findById(req.user)
-            .select('username email firstName lastName profilePic bio statusMessage');
+            .select('username email firstName lastName profilePic bio statusMessage isOnline lastSeen notificationPrefs');
         if (!user) return res.status(404).json({ message: 'User not found' });
         res.json(user);
     } catch (err) { res.status(500).json({ message: 'Server error' }); }
@@ -32,7 +42,7 @@ router.put('/me/profile', auth, async (req, res) => {
         if (bio !== undefined) update.bio = bio.slice(0, 200);
         if (statusMessage !== undefined) update.statusMessage = statusMessage.slice(0, 100);
         if (profilePic !== undefined) {
-            if (profilePic.length > 270000) return res.status(400).json({ message: 'Profile picture too large (max ~200KB)' });
+            if (profilePic.length > 500000) return res.status(400).json({ message: 'Profile picture too large (max ~400KB)' });
             update.profilePic = profilePic;
         }
         const user = await User.findByIdAndUpdate(req.user, update, { new: true })
@@ -42,6 +52,20 @@ router.put('/me/profile', auth, async (req, res) => {
         console.error('Profile update error:', err);
         res.status(500).json({ message: 'Server error' });
     }
+});
+
+// ── PUT /me/notifications — Update notification preferences ───────────────
+router.put('/me/notifications', auth, async (req, res) => {
+    try {
+        const { desktopNotifications, soundAlerts, messagePreview } = req.body;
+        const update = {};
+        if (desktopNotifications !== undefined) update['notificationPrefs.desktopNotifications'] = desktopNotifications;
+        if (soundAlerts !== undefined) update['notificationPrefs.soundAlerts'] = soundAlerts;
+        if (messagePreview !== undefined) update['notificationPrefs.messagePreview'] = messagePreview;
+        const user = await User.findByIdAndUpdate(req.user, update, { new: true })
+            .select('notificationPrefs');
+        res.json(user);
+    } catch (err) { res.status(500).json({ message: 'Server error' }); }
 });
 
 // ── POST /me/change-password ──────────────────────────────────────────────
@@ -62,7 +86,7 @@ router.post('/me/change-password', auth, async (req, res) => {
         if (!isMatch) return res.status(400).json({ message: 'Current password is incorrect' });
 
         user.password = newPassword;
-        await user.save(); // triggers bcrypt hash in pre-save hook
+        await user.save();
         res.json({ success: true, message: 'Password changed successfully' });
     } catch (err) {
         console.error('Password change error:', err);
@@ -102,7 +126,7 @@ router.get('/:username/key', async (req, res) => {
 router.get('/:username/profile', async (req, res) => {
     try {
         const user = await User.findOne({ username: req.params.username })
-            .select('username profilePic bio statusMessage');
+            .select('username profilePic bio statusMessage isOnline lastSeen');
         if (!user) return res.status(404).json({ message: 'User not found' });
         res.json(user);
     } catch (err) { res.status(500).json({ message: 'Server error' }); }

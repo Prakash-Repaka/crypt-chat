@@ -7,6 +7,6 @@
 - [x] Create Sidebar component for online users
 - [x] Redesign Chat layout with modern chat bubbles and timestamps
 - [x] Add user avatars and improve overall styling
-- [ ] Add typing indicators and other polish features
+- [x] Add typing indicators and other polish features
 - [x] Test the real-time functionality and UI improvements
 - [x] Test backend API endpoints (auth and messages)

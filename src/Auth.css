@@ -64,7 +64,9 @@
   padding: 2rem 2rem 1.5rem;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.04);
   animation: fadeInUp 0.4s cubic-bezier(0.34, 1.2, 0.64, 1);
-  overflow: hidden;
+  overflow: visible;
+  max-height: 90vh;
+  overflow-y: auto;
 }
 
 /* Animated gradient top border */
@@ -551,4 +553,65 @@
   .auth-title {
     font-size: 1.35rem;
   }
+}
+
+/* ══════════════════════════════════════════════
+   PASSWORD STRENGTH METER
+══════════════════════════════════════════════ */
+.password-strength-meter {
+  margin-top: 6px;
+  animation: fadeInUp 0.2s ease;
+}
+
+.strength-bar-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--hover-bg);
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.strength-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.4s ease, background 0.4s ease;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.strength-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 3px;
+}
+
+.strength-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.strength-entropy {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.crack-time {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.crack-icon {
+  font-size: 0.8rem;
+}
+
+.crack-time strong {
+  font-weight: 700;
 }

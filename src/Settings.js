@@ -3,6 +3,7 @@ import axios from 'axios';
 import MFASetup from './MFASetup';
 import './Settings.css';
 import { API_BASE } from './config';
+import notificationManager from './utils/NotificationManager';
 
 const Settings = ({ token, installPrompt, setInstallPrompt }) => {
     const [showMFASetup, setShowMFASetup] = useState(false);
@@ -20,7 +21,33 @@ const Settings = ({ token, installPrompt, setInstallPrompt }) => {
     const [sessions, setSessions] = useState([]);
     const [sessionsLoaded, setSessionsLoaded] = useState(false);
 
+    // Notification Preferences
+    const [notifPrefs, setNotifPrefs] = useState({
+        desktopNotifications: true,
+        soundAlerts: true,
+        messagePreview: true,
+    });
+
     const authToken = token || localStorage.getItem('token');
+
+    useEffect(() => {
+        const saved = JSON.parse(localStorage.getItem('notificationPrefs') || '{}');
+        setNotifPrefs({
+            desktopNotifications: saved.desktopNotifications !== false,
+            soundAlerts: saved.soundAlerts !== false,
+            messagePreview: saved.messagePreview !== false,
+        });
+    }, []);
+
+    const handleNotifChange = (key, value) => {
+        const updated = { ...notifPrefs, [key]: value };
+        setNotifPrefs(updated);
+        notificationManager.updatePrefs(updated);
+        // Also sync to server
+        axios.put(`${API_BASE}/users/me/notifications`, updated, {
+            headers: { Authorization: `Bearer ${authToken}` }
+        }).catch(() => { /* ignore server sync failures */ });
+    };
 
     const handlePasswordChange = async (e) => {
         e.preventDefault();
@@ -50,6 +77,20 @@ const Settings = ({ token, installPrompt, setInstallPrompt }) => {
             await axios.delete(`${API_BASE}/users/me/sessions/${sessionId}`, { headers: { Authorization: `Bearer ${authToken}` } });
             setSessions(prev => prev.filter(s => s._id !== sessionId));
         } catch (err) { alert('Failed to revoke session.'); }
+    };
+
+    const requestNotificationPermission = async () => {
+        if ('Notification' in window) {
+            const permission = await Notification.requestPermission();
+            if (permission === 'granted') {
+                handleNotifChange('desktopNotifications', true);
+                alert('✅ Desktop notifications enabled!');
+            } else {
+                alert('❌ Notification permission denied. Enable it from browser settings.');
+            }
+        } else {
+            alert('Notifications not supported in this browser.');
+        }
     };
 
     return (
@@ -87,6 +128,57 @@ const Settings = ({ token, installPrompt, setInstallPrompt }) => {
                     </div>
                 </div>
 
+                {/* Notification Section */}
+                <div className="settings-section">
+                    <h2>🔔 Notifications</h2>
+
+                    <div className="settings-item">
+                        <div className="settings-item-info">
+                            <h3>Desktop Notifications</h3>
+                            <p>Get notified when new messages arrive</p>
+                        </div>
+                        <div className="settings-toggle-group">
+                            <label className="toggle-switch">
+                                <input type="checkbox" checked={notifPrefs.desktopNotifications} onChange={(e) => handleNotifChange('desktopNotifications', e.target.checked)} />
+                                <span className="toggle-slider" />
+                            </label>
+                            {(!('Notification' in window) || Notification.permission !== 'granted') && (
+                                <button className="settings-btn-sm" onClick={requestNotificationPermission}>Enable</button>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="settings-item">
+                        <div className="settings-item-info">
+                            <h3>Sound Alerts</h3>
+                            <p>Play a sound when messages arrive</p>
+                        </div>
+                        <label className="toggle-switch">
+                            <input type="checkbox" checked={notifPrefs.soundAlerts} onChange={(e) => handleNotifChange('soundAlerts', e.target.checked)} />
+                            <span className="toggle-slider" />
+                        </label>
+                    </div>
+
+                    <div className="settings-item">
+                        <div className="settings-item-info">
+                            <h3>Message Preview</h3>
+                            <p>Show message content in notifications</p>
+                        </div>
+                        <label className="toggle-switch">
+                            <input type="checkbox" checked={notifPrefs.messagePreview} onChange={(e) => handleNotifChange('messagePreview', e.target.checked)} />
+                            <span className="toggle-slider" />
+                        </label>
+                    </div>
+
+                    <div className="settings-item">
+                        <div className="settings-item-info">
+                            <h3>Test Sound</h3>
+                            <p>Preview the notification sound</p>
+                        </div>
+                        <button className="settings-btn" onClick={() => notificationManager.playSound('message')}>🔊 Test</button>
+                    </div>
+                </div>
+
                 {/* Account Section */}
                 <div className="settings-section">
                     <h2>Account Information</h2>
@@ -106,7 +198,7 @@ const Settings = ({ token, installPrompt, setInstallPrompt }) => {
                     </div>
                     {sessionsLoaded && (
                         sessions.length === 0 ? (
-                            <p className="settings-muted">No session data available. (Sessions are tracked only if the server stores them.)</p>
+                            <p className="settings-muted">No session data available.</p>
                         ) : (
                             <div className="sessions-list">
                                 {sessions.map(s => (
@@ -122,6 +214,7 @@ const Settings = ({ token, installPrompt, setInstallPrompt }) => {
                         )
                     )}
                 </div>
+
                 {/* Application Section */}
                 <div className="settings-section">
                     <h2>Application</h2>

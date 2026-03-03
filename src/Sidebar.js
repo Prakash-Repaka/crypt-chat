@@ -11,10 +11,16 @@ const Sidebar = ({ onlineUsers = [], onSelectUser, selectedUser, unreadCounts = 
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [recentConvs, setRecentConvs] = useState([]);
+  const [onlineSet, setOnlineSet] = useState(new Set());
 
   useEffect(() => {
     setRecentConvs(getRecentConversations());
   }, []);
+
+  // Keep track of online users
+  useEffect(() => {
+    setOnlineSet(new Set(onlineUsers));
+  }, [onlineUsers]);
 
   useEffect(() => {
     const searchUsers = async () => {
@@ -34,16 +40,26 @@ const Sidebar = ({ onlineUsers = [], onSelectUser, selectedUser, unreadCounts = 
     onSelectUser(user);
   };
 
+  const getLastSeenText = (lastSeen) => {
+    if (!lastSeen) return '';
+    const diff = Date.now() - new Date(lastSeen).getTime();
+    if (diff < 60000) return 'Just now';
+    if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
+    return `${Math.floor(diff / 86400000)}d ago`;
+  };
+
   const renderUserItem = (user, extraClass = '') => {
     const isSelected = selectedUser?.username === user.username;
     const unread = unreadCounts[user.username] || 0;
+    const isOnline = onlineSet.has(user.username) || user.isOnline;
     return (
       <li
         key={user._id || user.username}
         className={`user-item ${isSelected ? 'active' : ''} ${extraClass}`}
         onClick={() => handleSelect(user)}
       >
-        {/* Avatar */}
+        {/* Avatar with Online Dot */}
         <div className="sidebar-avatar-wrap">
           {user.profilePic ? (
             <img src={user.profilePic} alt={user.username} className="sidebar-avatar-img" />
@@ -52,10 +68,17 @@ const Sidebar = ({ onlineUsers = [], onSelectUser, selectedUser, unreadCounts = 
               {user.username.charAt(0).toUpperCase()}
             </div>
           )}
+          <span className={`sidebar-online-dot ${isOnline ? 'online' : 'offline'}`} />
         </div>
         <div className="user-info-side">
           <span className="user-name">{user.username}</span>
-          {user.statusMessage && <span className="user-status">{user.statusMessage}</span>}
+          {isOnline ? (
+            <span className="user-status online-text">Online</span>
+          ) : (
+            <span className="user-status">
+              {user.lastSeen ? `Last seen ${getLastSeenText(user.lastSeen)}` : (user.statusMessage || '')}
+            </span>
+          )}
         </div>
         {unread > 0 && <span className="sidebar-unread">{unread > 99 ? '99+' : unread}</span>}
       </li>
@@ -78,12 +101,18 @@ const Sidebar = ({ onlineUsers = [], onSelectUser, selectedUser, unreadCounts = 
         {searchTerm && <button className="search-clear" onClick={() => setSearchTerm('')}>✕</button>}
       </div>
 
+      {/* Online Count */}
+      <div className="online-count-bar">
+        <span className="online-count-dot" />
+        <span>{onlineUsers.length} online</span>
+      </div>
+
       <div className="sidebar-section">
         <h3>{sectionTitle}</h3>
         <ul className="user-list">
-          {displayUsers.length > 0 ? (
-            displayUsers.map(user => {
-              const u = typeof user === 'string' ? { username: user } : user;
+          {(Array.isArray(displayUsers) ? displayUsers : []).length > 0 ? (
+            (Array.isArray(displayUsers) ? displayUsers : []).map(user => {
+              const u = typeof user === 'string' ? { username: user, isOnline: true } : user;
               return renderUserItem(u);
             })
           ) : (

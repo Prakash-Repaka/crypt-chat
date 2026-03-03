@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import './Auth.css';
@@ -30,6 +30,35 @@ const Auth = ({ onLogin }) => {
 
   // Live field validation errors
   const [fieldErrors, setFieldErrors] = useState({});
+
+  // Password strength calculation
+  const passwordStrength = useMemo(() => {
+    const pw = formData.password;
+    if (!pw) return { score: 0, label: '', color: '', crackTime: '', entropy: 0 };
+    let charset = 0;
+    if (/[a-z]/.test(pw)) charset += 26;
+    if (/[A-Z]/.test(pw)) charset += 26;
+    if (/[0-9]/.test(pw)) charset += 10;
+    if (/[^a-zA-Z0-9]/.test(pw)) charset += 33;
+    const entropy = Math.round(pw.length * Math.log2(charset || 1));
+    const guesses = Math.pow(2, entropy);
+    const seconds = guesses / 1e10; // 10 billion guesses/sec
+    let crackTime = '';
+    if (seconds < 1) crackTime = 'Instantly';
+    else if (seconds < 60) crackTime = `${Math.round(seconds)} seconds`;
+    else if (seconds < 3600) crackTime = `${Math.round(seconds / 60)} minutes`;
+    else if (seconds < 86400) crackTime = `${Math.round(seconds / 3600)} hours`;
+    else if (seconds < 31536000) crackTime = `${Math.round(seconds / 86400)} days`;
+    else if (seconds < 31536000 * 100) crackTime = `${Math.round(seconds / 31536000)} years`;
+    else if (seconds < 31536000 * 1e6) crackTime = `${Math.round(seconds / (31536000 * 1000))}K years`;
+    else crackTime = `${Math.round(seconds / (31536000 * 1e6))}M+ years`;
+    let score = 0, label = 'Very Weak', color = '#ef4444';
+    if (entropy >= 80) { score = 4; label = 'Very Strong'; color = '#22c55e'; }
+    else if (entropy >= 60) { score = 3; label = 'Strong'; color = '#4faaff'; }
+    else if (entropy >= 40) { score = 2; label = 'Fair'; color = '#f59e0b'; }
+    else if (entropy >= 20) { score = 1; label = 'Weak'; color = '#ef4444'; }
+    return { score, label, color, crackTime, entropy };
+  }, [formData.password]);
 
   // Check backend connectivity on mount
   useEffect(() => {
@@ -322,6 +351,21 @@ const Auth = ({ onLogin }) => {
                 </button>
               </div>
               {fieldErrors.password && <span className="field-error">{fieldErrors.password}</span>}
+              {!isLogin && formData.password && (
+                <div className="password-strength-meter">
+                  <div className="strength-bar-track">
+                    <div className="strength-bar-fill" style={{ width: `${(passwordStrength.score / 4) * 100}%`, background: passwordStrength.color }} />
+                  </div>
+                  <div className="strength-info">
+                    <span className="strength-label" style={{ color: passwordStrength.color }}>{passwordStrength.label}</span>
+                    <span className="strength-entropy">{passwordStrength.entropy}-bit entropy</span>
+                  </div>
+                  <div className="crack-time">
+                    <span className="crack-icon">⏱️</span>
+                    <span>Crack time: <strong style={{ color: passwordStrength.color }}>{passwordStrength.crackTime}</strong></span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Errors / Success */}

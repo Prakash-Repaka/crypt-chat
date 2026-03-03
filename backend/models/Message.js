@@ -9,6 +9,7 @@ const MessageSchema = new mongoose.Schema({
   encryptedFileData: { type: String },
   fileName: { type: String },
   fileType: { type: String },
+  fileSize: { type: Number, default: 0 },
   ephemeralPublicKey: { type: String },
   expiresAt: { type: Date, default: null },
   timestamp: { type: Date, default: Date.now },
@@ -31,6 +32,21 @@ const MessageSchema = new mongoose.Schema({
   pinned: { type: Boolean, default: false },
   pinnedBy: { type: String, default: null },
   pinnedAt: { type: Date, default: null },
+
+  // Disappearing messages
+  disappearAfter: { type: Number, default: null }, // seconds after read
+  disappearAt: { type: Date, default: null },
+
+  // Forward protection
+  forwardProtected: { type: Boolean, default: false },
+
+  // Delivery status
+  status: { type: String, enum: ['sent', 'delivered', 'read'], default: 'sent' },
 });
+
+// TTL index for disappearing messages
+MessageSchema.index({ disappearAt: 1 }, { expireAfterSeconds: 0 });
+// TTL index for expiring messages
+MessageSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 module.exports = mongoose.model('Message', MessageSchema);

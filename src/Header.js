@@ -19,6 +19,7 @@ const Header = ({ username, isAdmin, onLogout }) => {
           <ThemeSwitcher />
           <span>Welcome, {username}</span>
           <Link to="/settings" className="nav-btn">Settings</Link>
+          <Link to="/analytics" className="nav-btn">📊 Analytics</Link>
           {isAdmin && (
             location.pathname === '/admin'
               ? <Link to="/chat" className="nav-btn">Back to Chat</Link>

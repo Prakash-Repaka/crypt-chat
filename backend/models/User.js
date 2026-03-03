@@ -18,6 +18,15 @@ const UserSchema = new mongoose.Schema({
   profilePic: { type: String, default: '' },       // base64 data URL
   bio: { type: String, default: '', maxlength: 200 },
   statusMessage: { type: String, default: '🔒 Encrypted & Private' },
+  // Online/Offline tracking
+  isOnline: { type: Boolean, default: false },
+  lastSeen: { type: Date, default: Date.now },
+  // Notification preferences
+  notificationPrefs: {
+    desktopNotifications: { type: Boolean, default: true },
+    soundAlerts: { type: Boolean, default: true },
+    messagePreview: { type: Boolean, default: true },
+  },
   sessions: [{
     deviceId: String,
     ip: String,

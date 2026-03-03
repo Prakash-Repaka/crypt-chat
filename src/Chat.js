@@ -5,8 +5,9 @@ import CryptoJS from 'crypto-js';
 import io from 'socket.io-client';
 import Sidebar from './Sidebar';
 import './Chat.css';
-import { encryptData, decryptData, importKey, encryptFile, decryptFile, generateECDHKeyPair, deriveSharedSecret } from './utils/crypto';
+import { encryptData, decryptData, importKey, encryptFile, decryptFile, generateECDHKeyPair, deriveSharedSecret, encryptAESGCM, decryptAESGCM, generateAESKeyNative, assertEncryptedPayload, getCryptoMetrics } from './utils/crypto';
 import { getRelativeTime, compressImage, addRecentConversation, getRoomName } from './utils/helpers';
+import { migrateFromLocalStorage, getActivePrivateKey } from './utils/KeyManager';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import EmojiPicker from 'emoji-picker-react';
@@ -15,6 +16,13 @@ import LinkPreview, { extractUrls } from './LinkPreview';
 import UserProfileModal from './UserProfileModal';
 import VoiceMessage, { VoicePlayback } from './VoiceMessage';
 import CryptoLog, { addCryptoLog } from './CryptoLog';
+import CryptoVerificationPanel from './CryptoVerificationPanel';
+import BreachSimulation from './BreachSimulation';
+import VideoCall from './VideoCall';
+import EncryptionVisualizer from './EncryptionVisualizer';
+import SafetyNumbers from './SafetyNumbers';
+import ChatExport from './ChatExport';
+import notificationManager from './utils/NotificationManager';
 import { API_BASE, SOCKET_URL } from './config';
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -64,6 +72,36 @@ const Chat = ({ token, username }) => {
   const [roomParticipants, setRoomParticipants] = useState([]);
   const [showParticipants, setShowParticipants] = useState(false);
 
+  // Security Verification Panels (Change Sets 1, 5, 7)
+  const [showCryptoPanel, setShowCryptoPanel] = useState(false);
+  const [selectedEnvelope, setSelectedEnvelope] = useState(null);
+  const [showBreachSim, setShowBreachSim] = useState(false);
+  const [messageEnvelopes, setMessageEnvelopes] = useState({});
+
+  // Video/Audio Calling
+  const [activeCall, setActiveCall] = useState(null); // { targetUsername, callType, isIncoming, offer }
+  const [incomingCall, setIncomingCall] = useState(null);
+
+  // New Feature Modals
+  const [showEncViz, setShowEncViz] = useState(false);
+  const [showSafetyNumbers, setShowSafetyNumbers] = useState(false);
+  const [showChatExport, setShowChatExport] = useState(false);
+
+  // Online Status
+  const [onlineUsersList, setOnlineUsersList] = useState([]);
+
+  // Drag and Drop
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  // Disappearing Messages
+  const [disappearTimer, setDisappearTimer] = useState(0); // seconds
+
+  // Forward Protection
+  const [forwardProtect, setForwardProtect] = useState(false);
+
+  // Image Lightbox
+  const [lightboxUrl, setLightboxUrl] = useState(null);
+
   // Refs
   const messagesEndRef = useRef(null);
   const messagesTopRef = useRef(null);
@@ -107,43 +145,60 @@ const Chat = ({ token, username }) => {
     });
   };
 
-  // ── PFS Key Pair ─────────────────────────────────────────────────────────
+  // ── PFS Init + Key Migration ─────────────────────────────────────────────
   useEffect(() => {
-    if (!isRoomMode && selectedUser) {
-      const init = async () => {
-        const keys = await generateECDHKeyPair();
-        setSessionKeyPair(keys); setHandshakeReady(false); sharedSecretRef.current = null;
-      };
-      init();
-      addRecentConversation(selectedUser);
-    }
-  }, [selectedUser, isRoomMode]);
+    const init = async () => {
+      try { const pair = await generateECDHKeyPair(); setSessionKeyPair(pair); }
+      catch (err) { console.error('ECDH init failed', err); }
+      // Change Set 3: Migrate localStorage keys to IndexedDB
+      try { await migrateFromLocalStorage(username); }
+      catch (e) { console.warn('Key migration skipped:', e); }
+    };
+    init();
+  }, [selectedUser, isRoomMode, username]);
 
-  // ── Crypto helpers ───────────────────────────────────────────────────────
-  const generateAESKey = () => {
-    addCryptoLog('Generating random 256-bit AES key...', 'info');
-    return CryptoJS.lib.WordArray.random(32).toString();
+  // ── Crypto helpers (Change Set 1: Native AES-256-GCM) ────────────────────
+  const generateAESKey = async () => {
+    addCryptoLog('Generating random 256-bit AES key via WebCrypto...', 'info');
+    return await generateAESKeyNative();
   };
   const deriveRoomKey = (id) => {
     addCryptoLog(`Deriving room key using SHA-256(${id})...`, 'system');
     return CryptoJS.SHA256(id).toString();
   };
-  const encryptAES = (text, key) => {
-    addCryptoLog('Encrypting payload with AES-256-CBC...', 'info');
-    const encrypted = CryptoJS.AES.encrypt(text, key).toString();
-    addCryptoLog('Payload successfully encrypted.', 'success');
-    return encrypted;
+  const encryptAES = async (text, key) => {
+    addCryptoLog('Encrypting payload with AES-256-GCM (AEAD)...', 'info');
+    const envelope = await encryptAESGCM(text, key);
+    addCryptoLog(`Encrypted: IV=${envelope.iv.substring(0, 12)}… AuthTag=${envelope.authTag.substring(0, 12)}…`, 'success');
+    return envelope;
   };
-  const decryptAES = (enc, key) => {
+  const decryptAES = async (enc, key) => {
     try {
-      addCryptoLog('Attempting AES-256 decryption...', 'info');
-      const decrypted = CryptoJS.AES.decrypt(enc, key).toString(CryptoJS.enc.Utf8) || null;
-      if (decrypted) addCryptoLog('Decryption successful.', 'success');
-      return decrypted;
+      addCryptoLog('Attempting AES-256-GCM decryption...', 'info');
+      let result;
+      if (typeof enc === 'object' && enc.iv) {
+        result = await decryptAESGCM(enc, key);
+      } else {
+        // Backward compatible: try CryptoJS for old messages
+        try {
+          const decrypted = CryptoJS.AES.decrypt(enc, key).toString(CryptoJS.enc.Utf8);
+          if (decrypted) { addCryptoLog('Decrypted (legacy CryptoJS format).', 'success'); return decrypted; }
+        } catch { /* fall through */ }
+        result = await decryptAESGCM(enc, key);
+      }
+      if (result) addCryptoLog('AES-256-GCM Decryption successful.', 'success');
+      return result;
     }
     catch {
-      addCryptoLog('Decryption failed! Invalid key or corrupted data.', 'error');
+      addCryptoLog('Decryption failed! Invalid key or tampered data.', 'error');
       return null;
+    }
+  };
+
+  // ── Store crypto envelope for verification panel ──────────────────────────
+  const storeEnvelope = (msgId, envelope, keyOrigin = 'Derived via ECDH / RSA-Wrapped AES Session Key') => {
+    if (envelope && typeof envelope === 'object' && envelope.iv) {
+      setMessageEnvelopes(prev => ({ ...prev, [msgId]: { ...envelope, keyOrigin } }));
     }
   };
 
@@ -168,20 +223,21 @@ const Chat = ({ token, username }) => {
     setSelectedFile(file);
   };
 
-  // ── Send Message ─────────────────────────────────────────────────────────
+  // ── Send Message (Change Set 1 + 2: Real AES-GCM + Plaintext Guard) ─────
   const sendMessage = async () => {
     if ((!messageInput.trim() && !selectedFile) || isSending) return;
     setIsSending(true);
+    const sendStart = performance.now();
     try {
       let payload = {};
       const replyToId = replyingTo?._id || null;
 
       if (isRoomMode) {
         const sessionKey = deriveRoomKey(roomId);
-        const encMsg = encryptAES(messageInput || (selectedFile ? `Shared a file: ${selectedFile.name}` : ''), sessionKey);
+        const envelope = await encryptAES(messageInput || (selectedFile ? `Shared a file: ${selectedFile.name}` : ''), sessionKey);
         let fileData = null;
         if (selectedFile) fileData = await encryptFile(selectedFile, sessionKey);
-        payload = { roomId, encryptedMessage: encMsg, encryptedKey: 'ROOM_KEY', expiryMinutes: expiryMinutes > 0 ? expiryMinutes : null, encryptedFileData: fileData, fileName: selectedFile?.name, fileType: selectedFile?.type, replyTo: replyToId };
+        payload = { roomId, encryptedMessage: envelope.combined, encryptedKey: 'ROOM_KEY', expiryMinutes: expiryMinutes > 0 ? expiryMinutes : null, encryptedFileData: fileData, fileName: selectedFile?.name, fileType: selectedFile?.type, replyTo: replyToId, disappearAfter: disappearTimer > 0 ? disappearTimer : null, forwardProtected: forwardProtect };
       } else if (selectedUser) {
         addCryptoLog(`Requesting Public Key for ${selectedUser.username}...`, 'system');
         const keyRes = await axios.get(`${API_BASE}/users/${selectedUser.username}/key`);
@@ -189,8 +245,8 @@ const Chat = ({ token, username }) => {
         if (!recvPub) throw new Error('User public key not found!');
         addCryptoLog(`Public Key Received: ${recvPub.slice(0, 30)}...`, 'success');
 
-        const sessionKey = generateAESKey();
-        const encMsg = encryptAES(messageInput || (selectedFile ? `Shared a file: ${selectedFile.name}` : ''), sessionKey);
+        const sessionKey = await generateAESKey();
+        const envelope = await encryptAES(messageInput || (selectedFile ? `Shared a file: ${selectedFile.name}` : ''), sessionKey);
         let fileData = null;
         if (selectedFile) {
           addCryptoLog(`Encrypting file: ${selectedFile.name}...`, 'info');
@@ -200,13 +256,22 @@ const Chat = ({ token, username }) => {
 
         addCryptoLog('Importing RSA-OAEP public key...', 'info');
         const importedPub = await importKey(recvPub, 'public');
-        addCryptoLog('Wrapping AES key with RSA-2048...', 'info');
+        addCryptoLog('Wrapping AES session key with RSA-2048...', 'info');
         const encKey = await encryptData(importedPub, sessionKey);
         addCryptoLog('Hybrid encryption handshake complete.', 'success');
 
-        payload = { receiverUsername: selectedUser.username, encryptedMessage: encMsg, encryptedKey: encKey, expiryMinutes: expiryMinutes > 0 ? expiryMinutes : null, encryptedFileData: fileData, fileName: selectedFile?.name, fileType: selectedFile?.type, replyTo: replyToId };
+        payload = { receiverUsername: selectedUser.username, encryptedMessage: envelope.combined, encryptedKey: encKey, expiryMinutes: expiryMinutes > 0 ? expiryMinutes : null, encryptedFileData: fileData, fileName: selectedFile?.name, fileType: selectedFile?.type, replyTo: replyToId, disappearAfter: disappearTimer > 0 ? disappearTimer : null, forwardProtected: forwardProtect };
       }
+
+      // Change Set 2: Plaintext Guard — block unencrypted data
+      try { assertEncryptedPayload(payload); } catch (guardErr) {
+        addCryptoLog(`SECURITY GUARD: ${guardErr.message}`, 'error');
+        throw guardErr;
+      }
+
       await axios.post(`${API_BASE}/messages`, payload, { headers: { Authorization: `Bearer ${token}` } });
+      const sendDuration = (performance.now() - sendStart).toFixed(2);
+      addCryptoLog(`End-to-end send latency: ${sendDuration}ms`, 'info');
       setMessageInput(''); setSelectedFile(null); setReplyingTo(null);
       if (fileInputRef.current) fileInputRef.current.value = null;
       setExpiryMinutes(0);
@@ -226,17 +291,17 @@ const Chat = ({ token, username }) => {
       const fakeText = '🎙️ Voice Message';
       if (isRoomMode) {
         const sessionKey = deriveRoomKey(roomId);
-        const encMsg = encryptAES(fakeText, sessionKey);
+        const encMsg = await encryptAES(fakeText, sessionKey);
         const fileData = await encryptFile(voiceFile, sessionKey);
-        payload = { roomId, encryptedMessage: encMsg, encryptedKey: 'ROOM_KEY', encryptedFileData: fileData, fileName: voiceFile.name, fileType: voiceFile.type };
+        payload = { roomId, encryptedMessage: encMsg.combined, encryptedKey: 'ROOM_KEY', encryptedFileData: fileData, fileName: voiceFile.name, fileType: voiceFile.type };
       } else if (selectedUser) {
         const keyRes = await axios.get(`${API_BASE}/users/${selectedUser.username}/key`);
-        const sessionKey = generateAESKey();
-        const encMsg = encryptAES(fakeText, sessionKey);
+        const sessionKey = await generateAESKey();
+        const encMsg = await encryptAES(fakeText, sessionKey);
         const fileData = await encryptFile(voiceFile, sessionKey);
         const importedPub = await importKey(keyRes.data.publicKey, 'public');
         const encKey = await encryptData(importedPub, sessionKey);
-        payload = { receiverUsername: selectedUser.username, encryptedMessage: encMsg, encryptedKey: encKey, encryptedFileData: fileData, fileName: voiceFile.name, fileType: voiceFile.type };
+        payload = { receiverUsername: selectedUser.username, encryptedMessage: encMsg.combined, encryptedKey: encKey, encryptedFileData: fileData, fileName: voiceFile.name, fileType: voiceFile.type };
       }
       await axios.post(`${API_BASE}/messages`, payload, { headers: { Authorization: `Bearer ${token}` } });
     } catch (err) { alert(`Voice send failed: ${err.message}`); }
@@ -340,19 +405,20 @@ const Chat = ({ token, username }) => {
           } catch (e) { console.error('PFS decrypt fail', e); }
         }
         if (!aesKey) {
-          addCryptoLog('AES key not found in cache. Retrieving Local RSA Private Key...', 'warning');
-          const priv = localStorage.getItem('privateKey');
+          addCryptoLog('AES key not found in cache. Retrieving RSA Private Key from IndexedDB...', 'warning');
+          // Change Set 3: Use IndexedDB key manager
+          const priv = await getActivePrivateKey();
           if (!priv) {
-            addCryptoLog('CRITICAL: Private Key Missing!', 'error');
-            return { text: 'Private key missing' };
+            addCryptoLog('CRITICAL: Private Key Missing! Messages unrecoverable.', 'error');
+            return { text: '🔒 Private key missing — cannot decrypt (Key Loss Failure Mode)' };
           }
-          addCryptoLog('Unwrapping AES key with RSA Private Key...', 'info');
+          addCryptoLog('Unwrapping RSA-Wrapped Session Key with RSA Private Key...', 'info');
           const importedPriv = await importKey(priv, 'private');
           aesKey = await decryptData(importedPriv, msg.encryptedKey);
-          addCryptoLog('AES key successfully unwrapped.', 'success');
+          addCryptoLog('RSA-Wrapped session key successfully unwrapped.', 'success');
         }
       }
-      const text = decryptAES(msg.encryptedMessage, aesKey);
+      const text = await decryptAES(msg.encryptedMessage, aesKey);
       let fileUrl = null;
       if (msg.encryptedFileData && text) { // Only decrypt file if we successfully decrypted the key
         const blob = await decryptFile(msg.encryptedFileData, aesKey, msg.fileType);
@@ -485,6 +551,26 @@ const Chat = ({ token, username }) => {
       }
     });
 
+    // Online Status
+    sock.on('onlineUsers', (list) => setOnlineUsersList(list));
+    sock.on('userOnline', ({ username: u }) => setOnlineUsersList(prev => [...new Set([...prev, u])]));
+    sock.on('userOffline', ({ username: u }) => setOnlineUsersList(prev => prev.filter(x => x !== u)));
+
+    // Call Signaling
+    sock.on('incomingCall', ({ offer, callerUsername, callType }) => {
+      notificationManager.playSound('call');
+      setIncomingCall({ offer, callerUsername, callType });
+    });
+    sock.on('callFailed', ({ reason }) => {
+      alert(`Call failed: ${reason}`);
+      setActiveCall(null);
+    });
+
+    // Notification
+    sock.on('notification', ({ type, from, preview }) => {
+      notificationManager.notify(`Message from ${from}`, preview, type);
+    });
+
     return () => sock.disconnect();
   }, [username, selectedUser, isRoomMode, roomId, decryptMessageContent, fetchMessages, fetchPinnedMessages]);
 
@@ -541,7 +627,7 @@ const Chat = ({ token, username }) => {
 
       {!isRoomMode && (
         <div className={`sidebar-wrap ${sidebarOpen ? 'open' : ''}`}>
-          <Sidebar onlineUsers={[]} onSelectUser={(u) => { setSelectedUser(u); setSidebarOpen(false); }} selectedUser={selectedUser} />
+          <Sidebar onlineUsers={onlineUsersList} onSelectUser={(u) => { setSelectedUser(u); setSidebarOpen(false); }} selectedUser={selectedUser} />
         </div>
       )}
 
@@ -556,7 +642,7 @@ const Chat = ({ token, username }) => {
               <button className="back-btn" onClick={() => navigate('/lobby')}>← Lobby</button>
               <div className="header-info">
                 <h2>{roomDisplayName !== roomId ? `${roomDisplayName}` : `Room: ${roomId}`}</h2>
-                <span className="secure-badge">End-to-End Encrypted</span>
+                <span className="secure-badge">Client-Side Encryption Active</span>
               </div>
               <div className="header-actions">
                 <button className={`icon-btn ${showPinnedList ? 'active' : ''}`} title="Pinned messages" onClick={(e) => { e.stopPropagation(); setShowPinnedList(o => !o); }}>
@@ -565,6 +651,10 @@ const Chat = ({ token, username }) => {
                 <button className={`icon-btn ${showParticipants ? 'active' : ''}`} title="Room Members" onClick={(e) => { e.stopPropagation(); setShowParticipants(!showParticipants); }}>
                   👥{roomParticipants.length > 0 && <span className="pin-count">{roomParticipants.length}</span>}
                 </button>
+                <button className="icon-btn" title="Client-Side Encryption Verification" onClick={(e) => { e.stopPropagation(); setShowCryptoPanel(true); }}>🛡️</button>
+                <button className="icon-btn" title="Server Breach Simulation" onClick={(e) => { e.stopPropagation(); setShowBreachSim(true); }}>⚠️</button>
+                <button className="icon-btn" title="Encryption Visualizer" onClick={(e) => { e.stopPropagation(); setShowEncViz(true); }}>🔬</button>
+                <button className="icon-btn" title="Export Chat" onClick={(e) => { e.stopPropagation(); setShowChatExport(true); }}>📥</button>
                 <button className="icon-btn" title="Search" onClick={(e) => { e.stopPropagation(); setShowSearch(!showSearch); }}>🔍</button>
                 <button className="icon-btn" title="Chat history" onClick={(e) => { e.stopPropagation(); setShowHistory(true); }}>📖</button>
                 <button className="icon-btn" title="Copy room link" onClick={(e) => { e.stopPropagation(); handleShareRoom(); }}>🔗</button>
@@ -576,13 +666,22 @@ const Chat = ({ token, username }) => {
               <div className="header-user">
                 <div className="avatar small" style={{ background: avatarColor(selectedUser.username), cursor: 'pointer' }} onClick={() => setProfileModal(selectedUser.username)}>
                   {selectedUser.username.charAt(0).toUpperCase()}
+                  <span className={`online-dot ${onlineUsersList.includes(selectedUser.username) ? 'online' : 'offline'}`} />
                 </div>
                 <div className="header-info">
                   <h2 style={{ cursor: 'pointer' }} onClick={() => setProfileModal(selectedUser.username)}>{selectedUser.username}</h2>
-                  <span className="secure-badge">Direct Encryption Active</span>
+                  <span className="secure-badge">Client-Side Encryption Active</span>
+                  {onlineUsersList.includes(selectedUser.username) ? <span className="online-badge">Online</span> : <span className="offline-badge">Offline</span>}
                   {handshakeReady && <span className="pfs-badge">PFS Secured (ECDH)</span>}
                 </div>
                 <div className="header-actions">
+                  <button className="icon-btn call-btn-header" title="Voice Call" onClick={(e) => { e.stopPropagation(); setActiveCall({ targetUsername: selectedUser.username, callType: 'audio', isIncoming: false }); }}>📞</button>
+                  <button className="icon-btn call-btn-header" title="Video Call" onClick={(e) => { e.stopPropagation(); setActiveCall({ targetUsername: selectedUser.username, callType: 'video', isIncoming: false }); }}>📹</button>
+                  <button className="icon-btn" title="Client-Side Encryption Verification" onClick={(e) => { e.stopPropagation(); setShowCryptoPanel(true); }}>🛡️</button>
+                  <button className="icon-btn" title="Server Breach Simulation" onClick={(e) => { e.stopPropagation(); setShowBreachSim(true); }}>⚠️</button>
+                  <button className="icon-btn" title="Safety Numbers" onClick={(e) => { e.stopPropagation(); setShowSafetyNumbers(true); }}>🛡️</button>
+                  <button className="icon-btn" title="Encryption Visualizer" onClick={(e) => { e.stopPropagation(); setShowEncViz(true); }}>🔬</button>
+                  <button className="icon-btn" title="Export Chat" onClick={(e) => { e.stopPropagation(); setShowChatExport(true); }}>📥</button>
                   <button className="icon-btn" title="Search messages" onClick={(e) => { e.stopPropagation(); setShowSearch(!showSearch); }}>🔍</button>
                   <button className="icon-btn" title="Chat history" onClick={(e) => { e.stopPropagation(); setShowHistory(true); }}>📖</button>
                   <button className="icon-btn" title="My Profile" onClick={(e) => { e.stopPropagation(); setProfileModal(username); }}>👤</button>
@@ -648,7 +747,11 @@ const Chat = ({ token, username }) => {
 
         {(isRoomMode || selectedUser) ? (
           <>
-            <div className="chat-messages" ref={chatBodyRef} onScroll={handleScroll}>
+            <div className={`chat-messages ${isDragOver ? 'drag-over' : ''}`} ref={chatBodyRef} onScroll={handleScroll}
+              onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => { e.preventDefault(); setIsDragOver(false); const file = e.dataTransfer.files[0]; if (file) { if (file.size > 10 * 1024 * 1024) { alert('File size exceeds 10MB.'); return; } setSelectedFile(file); toast(`📎 ${file.name} ready to send`); } }}>
+              {isDragOver && <div className="drag-overlay"><span>📎 Drop file to send encrypted</span></div>}
               {loadingMore && <div className="load-more-spinner">Loading older messages…</div>}
               {hasMore && !loadingMore && (
                 <div className="load-more-trigger" ref={messagesTopRef}>
@@ -716,7 +819,7 @@ const Chat = ({ token, username }) => {
                           {!isDeleted && !isVoice && msg.decryptedFileUrl && (
                             <div className="message-media">
                               {msg.fileType?.startsWith('image/') ? (
-                                <img src={msg.decryptedFileUrl} alt="Secure Upload" className="chat-image" onClick={(e) => { e.stopPropagation(); /* openlightbox */ }} />
+                                <img src={msg.decryptedFileUrl} alt="Secure Upload" className="chat-image" onClick={(e) => { e.stopPropagation(); setLightboxUrl(msg.decryptedFileUrl); }} />
                               ) : (
                                 <a href={msg.decryptedFileUrl} download={msg.fileName} className="file-link" onClick={e => e.stopPropagation()}>📎 {msg.fileName}</a>
                               )}
@@ -773,11 +876,20 @@ const Chat = ({ token, username }) => {
                       )}
                     </div>
 
+                    {/* Change Set 1 + 8: Client-Side Encryption Verification */}
                     {showAuditId === msgId && (
                       <div className="encryption-audit-box" onClick={e => e.stopPropagation()}>
-                        <h4>🔐 Encryption Proof</h4>
-                        <div className="audit-field"><label>Encrypted Payload:</label><div className="audit-value">{msg.encryptedMessage}</div></div>
-                        <div className="audit-field"><label>Encrypted Key:</label><div className="audit-value">{msg.encryptedKey?.slice(0, 50)}…</div></div>
+                        <h4>🔐 Client-Side Encryption Verification</h4>
+                        <div className="audit-field"><label>Algorithm:</label><div className="audit-value algo">AES-256-GCM (AEAD)</div></div>
+                        <div className="audit-field"><label>Encrypted Payload:</label><div className="audit-value">{typeof msg.encryptedMessage === 'string' ? msg.encryptedMessage.substring(0, 100) + '…' : JSON.stringify(msg.encryptedMessage).substring(0, 100) + '…'}</div></div>
+                        <div className="audit-field"><label>RSA-Wrapped Session Key:</label><div className="audit-value">{msg.encryptedKey?.slice(0, 50)}…</div></div>
+                        {messageEnvelopes[msgId] && (
+                          <>
+                            <div className="audit-field"><label>IV (Base64):</label><div className="audit-value iv">{messageEnvelopes[msgId].iv}</div></div>
+                            <div className="audit-field"><label>Auth Tag (Base64):</label><div className="audit-value tag">{messageEnvelopes[msgId].authTag}</div></div>
+                          </>
+                        )}
+                        <button className="audit-detail-btn" onClick={() => { setSelectedEnvelope(messageEnvelopes[msgId] || { algorithm: 'AES-256-GCM', ciphertext: msg.encryptedMessage?.substring(0, 80), iv: 'N/A (legacy format)', authTag: 'N/A (legacy format)' }); setShowCryptoPanel(true); }}>🔍 Full Verification</button>
                       </div>
                     )}
                   </div>
@@ -790,6 +902,22 @@ const Chat = ({ token, username }) => {
               <button className="scroll-to-bottom" onClick={(e) => { e.stopPropagation(); scrollToBottom(); setUnreadCount(0); }}>
                 ↓ {unreadCount > 0 && <span className="unread-badge">{unreadCount}</span>}
               </button>
+            )}
+
+            {/* Typing Indicator */}
+            {Object.keys(typingUsers).filter(u => u !== username).length > 0 && (
+              <div className="typing-indicator-bar">
+                <div className="typing-indicator">
+                  <div className="typing-dots">
+                    <span className="dot" />
+                    <span className="dot" />
+                    <span className="dot" />
+                  </div>
+                  <span className="typing-text">
+                    {Object.keys(typingUsers).filter(u => u !== username).join(', ')} {Object.keys(typingUsers).filter(u => u !== username).length === 1 ? 'is' : 'are'} typing…
+                  </span>
+                </div>
+              </div>
             )}
 
             {replyingTo && (
@@ -817,9 +945,18 @@ const Chat = ({ token, username }) => {
                     <option value={5}>5 Minutes</option>
                     <option value={60}>1 Hour</option>
                   </select>
-                  {selectedFile && <span className="file-preview">📎 {selectedFile.name}</span>}
+                  <select value={disappearTimer} onChange={(e) => setDisappearTimer(Number(e.target.value))} className="expiry-select" title="Disappearing message timer">
+                    <option value={0}>💨 No Disappear</option>
+                    <option value={300}>5 min after read</option>
+                    <option value={3600}>1 hr after read</option>
+                    <option value={86400}>24 hr after read</option>
+                  </select>
+                  <button className={`toolbar-toggle ${forwardProtect ? 'active' : ''}`} onClick={() => setForwardProtect(!forwardProtect)} title="Forward Protection">
+                    {forwardProtect ? '🔒' : '🔓'}
+                  </button>
+                  {selectedFile && <span className="file-preview">📎 {selectedFile.name} <button className="file-clear" onClick={() => { setSelectedFile(null); if (fileInputRef.current) fileInputRef.current.value = null; }}>✕</button></span>}
                 </div>
-                <span className="secure-hint">🔐 E2EE Active</span>
+                <span className="secure-hint">🔐 Client-Side Encryption Active (AES-256-GCM)</span>
               </div>
               <div className="chat-input">
                 <button className="emoji-btn" onClick={() => setShowEmojiPicker(!showEmojiPicker)}>😊</button>
@@ -863,7 +1000,76 @@ const Chat = ({ token, username }) => {
         />
       )}
       {profileModal && <UserProfileModal username={profileModal} currentUser={username} token={token} onClose={() => setProfileModal(null)} />}
+
+      {/* Change Set 1 + 7: Client-Side Encryption Verification Panel */}
+      {showCryptoPanel && (
+        <CryptoVerificationPanel messageEnvelope={selectedEnvelope} onClose={() => { setShowCryptoPanel(false); setSelectedEnvelope(null); }} />
+      )}
+
+      {/* Change Set 5: Server Breach Simulation */}
+      {showBreachSim && (
+        <BreachSimulation token={token} onClose={() => setShowBreachSim(false)} />
+      )}
+
       {showToast && <div className="copy-toast">{showToast}</div>}
+
+      {/* Video/Audio Call */}
+      {activeCall && (
+        <VideoCall
+          socket={socketRef.current}
+          username={username}
+          targetUsername={activeCall.targetUsername}
+          callType={activeCall.callType}
+          isIncoming={activeCall.isIncoming}
+          offer={activeCall.offer}
+          onClose={() => setActiveCall(null)}
+        />
+      )}
+
+      {/* Incoming Call Banner */}
+      {incomingCall && !activeCall && (
+        <div className="incoming-call-banner">
+          <div className="call-banner-info">
+            <span className="call-banner-icon">{incomingCall.callType === 'video' ? '📹' : '📞'}</span>
+            <span>{incomingCall.callerUsername} is calling...</span>
+          </div>
+          <div className="call-banner-actions">
+            <button className="accept-call-btn" onClick={() => { setActiveCall({ targetUsername: incomingCall.callerUsername, callType: incomingCall.callType, isIncoming: true, offer: incomingCall.offer }); setIncomingCall(null); }}>Accept</button>
+            <button className="reject-call-btn" onClick={() => { socketRef.current?.emit('rejectCall', { targetUsername: incomingCall.callerUsername }); setIncomingCall(null); }}>Reject</button>
+          </div>
+        </div>
+      )}
+
+      {/* Image Lightbox */}
+      {lightboxUrl && (
+        <div className="lightbox-overlay" onClick={() => setLightboxUrl(null)}>
+          <button className="lightbox-close" onClick={() => setLightboxUrl(null)}>✕</button>
+          <img src={lightboxUrl} alt="Full size" className="lightbox-img" />
+        </div>
+      )}
+
+      {/* Encryption Flow Visualizer */}
+      {showEncViz && <EncryptionVisualizer onClose={() => setShowEncViz(false)} />}
+
+      {/* Safety Numbers */}
+      {showSafetyNumbers && selectedUser && (
+        <SafetyNumbers
+          myUsername={username}
+          theirUsername={selectedUser.username}
+          onClose={() => setShowSafetyNumbers(false)}
+        />
+      )}
+
+      {/* Chat Export */}
+      {showChatExport && (
+        <ChatExport
+          token={token}
+          username={username}
+          onClose={() => setShowChatExport(false)}
+          roomId={isRoomMode ? roomId : null}
+          receiverUsername={selectedUser?.username}
+        />
+      )}
     </div >
   );
 };

@@ -267,27 +267,56 @@
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.85rem;
 }
+
 /*  New: Avatar + Unread badge  */
 .sidebar-avatar-wrap {
   flex-shrink: 0;
   margin-right: 10px;
 }
+
 .sidebar-avatar-img {
-  width: 34px; height: 34px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   object-fit: cover;
   border: 2px solid var(--border-color);
 }
+
 .sidebar-avatar-fallback {
-  width: 34px; height: 34px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 0.9rem; font-weight: 700; color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #fff;
   flex-shrink: 0;
 }
-.user-name { font-size: 0.875rem; font-weight: 600; color: var(--text-color); }
-.user-status { font-size: 0.68rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
-.user-info-side { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+
+.user-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-color);
+}
+
+.user-status {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+}
+
+.user-info-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
 
 .sidebar-unread {
   background: #ef4444;
@@ -295,25 +324,187 @@
   font-size: 0.62rem;
   font-weight: 700;
   border-radius: 10px;
-  min-width: 18px; height: 18px;
-  display: flex; align-items: center; justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 0 4px;
   flex-shrink: 0;
   margin-left: auto;
 }
 
-.search-box { position: relative; }
-.search-clear {
-  position: absolute; right: 1.5rem; top: 50%; transform: translateY(-50%);
-  background: none; border: none; color: var(--text-muted); cursor: pointer;
-  font-size: 0.8rem; padding: 2px;
+.search-box {
+  position: relative;
 }
-.search-clear:hover { color: var(--text-color); }
 
-.user-item.empty { color: var(--text-muted); font-size: 0.82rem; font-style: italic; cursor: default; }
-.user-item.empty:hover { background: none; }
+.search-clear {
+  position: absolute;
+  right: 1.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 2px;
+}
+
+.search-clear:hover {
+  color: var(--text-color);
+}
+
+.user-item.empty {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-style: italic;
+  cursor: default;
+}
+
+.user-item.empty:hover {
+  background: none;
+}
 
 /* Mobile sidebar height full screen */
 @media (max-width: 768px) {
-  .sidebar { height: 100vh; }
+  .sidebar {
+    height: 100vh;
+  }
+}
+
+/* ── Online Status in Sidebar ────────────── */
+.sidebar-avatar-wrap {
+  position: relative;
+  flex-shrink: 0;
+  margin-right: 10px;
+}
+
+.sidebar-online-dot {
+  position: absolute;
+  bottom: 0;
+  right: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--sidebar-bg, #0a0e1a);
+}
+
+.sidebar-online-dot.online {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
+}
+
+.sidebar-online-dot.offline {
+  background: #6b7280;
+}
+
+.user-status.online-text {
+  color: #22c55e;
+  font-weight: 600;
+}
+
+.online-count-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.online-count-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.5);
+  animation: pulseDot 2s ease-in-out infinite;
+}
+
+/* ── Staggered Entrance Animation ────────── */
+.user-item {
+  animation: fadeInUp 0.3s ease both;
+}
+
+.user-item:nth-child(1) {
+  animation-delay: 0.05s;
+}
+
+.user-item:nth-child(2) {
+  animation-delay: 0.1s;
+}
+
+.user-item:nth-child(3) {
+  animation-delay: 0.15s;
+}
+
+.user-item:nth-child(4) {
+  animation-delay: 0.2s;
+}
+
+.user-item:nth-child(5) {
+  animation-delay: 0.25s;
+}
+
+.user-item:nth-child(6) {
+  animation-delay: 0.3s;
+}
+
+.user-item:nth-child(7) {
+  animation-delay: 0.35s;
+}
+
+.user-item:nth-child(8) {
+  animation-delay: 0.4s;
+}
+
+/* ── Sidebar Unread Badge Pulse ────────── */
+.sidebar-unread {
+  animation: pulseDot 2s ease-in-out infinite;
+}
+
+/* ── Online Dot Pulse ────────── */
+.sidebar-online-dot.online {
+  animation: pulseDot 2.5s ease-in-out infinite;
+}
+
+/* ── Avatar Hover Glow ────────── */
+.sidebar-avatar-fallback {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.user-item:hover .sidebar-avatar-fallback {
+  transform: scale(1.08);
+  box-shadow: 0 0 16px rgba(79, 172, 254, 0.4);
+}
+
+.user-item:hover .sidebar-avatar-img {
+  transform: scale(1.08);
+  box-shadow: 0 0 16px rgba(79, 172, 254, 0.4);
+}
+
+.sidebar-avatar-img {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+[data-theme="cyberpunk"] .user-item:hover .sidebar-avatar-fallback,
+[data-theme="cyberpunk"] .user-item:hover .sidebar-avatar-img {
+  box-shadow: 0 0 16px rgba(188, 19, 254, 0.5);
+}
+
+[data-theme="cyberpunk"] .online-count-dot {
+  background: #00ff9f;
+  box-shadow: 0 0 6px rgba(0, 255, 159, 0.6);
+}
+
+[data-theme="cyberpunk"] .sidebar-online-dot.online {
+  background: #00ff9f;
+  box-shadow: 0 0 8px rgba(0, 255, 159, 0.8);
+}
+
+[data-theme="cyberpunk"] .user-status.online-text {
+  color: #00ff9f;
+  text-shadow: 0 0 8px rgba(0, 255, 159, 0.5);
 }
